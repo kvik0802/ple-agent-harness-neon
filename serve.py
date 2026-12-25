@@ -454,22 +454,73 @@ def drop_thinking(
   return message
 
 
+def clean_chat(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+  """Strips non-standard replayed fields for Chat Completions providers.
+
+  Some OpenAI-compatible endpoints (and open models such as gpt-oss on strict
+  servers) reject assistant messages that carry provider-specific extras the
+  harness preserved from streamed deltas (`channel`, `reasoning_content`,
+  `provider_specific_fields`, etc.). Only the standard Chat Completions fields
+  are replayed; Claude keeps its own fields (cache marks, thinking blocks) and
+  GPT-6 uses the Responses API, so neither passes through here.
+
+  Args:
+    messages: The conversation so far.
+
+  Returns:
+    A sanitized copy of `messages` with standard fields only.
+  """
+  out: list[dict[str, Any]] = []
+  for m in messages:
+    role = m.get("role")
+    if role == "assistant":
+      c: dict[str, Any] = {"role": "assistant", "content": m.get("content")}
+      if m.get("tool_calls"):
+        c["tool_calls"] = [
+            {
+                "id": tc.get("id", ""),
+                "type": tc.get("type") or "function",
+                "function": {
+                    "name": (tc.get("function") or {}).get("name", ""),
+                    "arguments": (tc.get("function") or {}).get("arguments", ""),
+                },
+            }
+            for tc in m["tool_calls"]
+        ]
+      elif c["content"] is None:
+        c["content"] = ""
+      out.append(c)
+    elif role == "tool":
+      out.append({
+          k: v for k, v in m.items()
+          if k in ("role", "tool_call_id", "content", "name")
+      })
+    else:
+      out.append({
+          k: v for k, v in m.items()
+          if k in ("role", "content", "name")
+      })
+  return out
+
+
 def marked(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
   """Returns the messages a Chat Completions call sends.
 
   For Claude, this is a copy whose system prompt and newest message carry
   `cache_control` (2 of Claude's 4 cache breakpoints), so every turn reads the
   conversation so far from the cache instead of paying for all of it again.
+  For other Chat Completions models, provider-specific fields are stripped so
+  strict endpoints do not reject the replayed history.
   The stored conversation stays as it is.
 
   Args:
     messages: The conversation so far.
 
   Returns:
-    `messages` itself for other models, or the marked copy for Claude.
+    The messages to send for this model.
   """
   if not CACHE_MARK:
-    return messages
+    return clean_chat(messages)
   out = list(messages)
   for i in {0, len(out) - 1}:
     m, content = out[i], out[i].get("content")

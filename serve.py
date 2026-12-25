@@ -66,7 +66,7 @@ DIRECT_MCP_CHARS = 40_000
 MAX_TOOLS = 128
 KEEP_RECENT_RESULTS = 12
 FINISH_MARGIN_SEC = 180
-RETRY_WAITS = (5, 15, 30, 60, 120)
+RETRY_WAITS = (5, 15, 30, 60, 120, 240, 240, 240)
 # Fresh-context review of the worker's deliverables: rounds of gaps the worker
 # gets to fix, the fewest seconds that must remain to start one, and the most
 # verifier model calls per round. Set VERIFY_ROUNDS=0 to disable.
@@ -275,6 +275,15 @@ TOOLS = [
         old_text={"type": "string"},
         new_text={"type": "string"},
         replace_all={"type": "boolean"},
+    ),
+    tool(
+        "python",
+        "Run Python 3 code in the task container and return stdout and stderr."
+        " Use it to compute numbers, process files, and write office/binary"
+        " formats with the container's libraries. Only files persist between"
+        " calls. For shell commands use bash.",
+        ["code"],
+        code={"type": "string", "description": "Python source to execute."},
     ),
 ]
 MCP_TOOLS = [
@@ -1759,6 +1768,11 @@ class Agent:
           "write_file": self.write_file,
           "edit_file": self.edit_file,
       }.get(name)
+      if name == "python":
+        code = str(args.get("code") or args.get("command") or args.get("input") or "")
+        return clip(await self.bash(
+            "python3 - <<'PLE_PY'\n" + code + "\nPLE_PY"
+        ))
       return (
           clip(await handler(**args))
           if handler

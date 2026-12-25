@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+  "created": "2026-12-25T16:47:32Z",
+  "harness": {
+    "name": "ple-custom-base",
+    "model_api": "google-cloud/gpt-oss-120b",
+    "tree": "c267d56212ad7fdb039e5086c188b7fee9a0006db63f7c10f0c6e4d7762966ef",
+    "files": {
+      ".gitignore": "100644 fda3ba9bfb473fac576abce66431240652b74131",
+      "README.md": "100644 502a3a3f1e53677d5ffc211c9ca024a45f93a53f",
+      "requirements.txt": "100644 13ba6dbe5a230d71da63dd42ee49e86f580056dc",
+      "serve.py": "100644 7939093369a878f039912230cebb49a983f6f169",
+      "submission.yaml": "100644 c63d0a28a4b9fb3180ed3bb0c21dba410c354f91",
+      "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40"
+    },
+    "commit": "6d7b03b58fdb91190df10ced3fc6120e87303f5d",
+    "dirty": true
+  },
+  "tasks": {
+    "data-center-site-model": {
+      "run": "smoke-site-3",
+      "trial": "data-center-site-model__u8PQXeo",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "c267d56212ad7fdb039e5086c188b7fee9a0006db63f7c10f0c6e4d7762966ef",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/frontier__DCBim__p6_002/submission/model.ifc": "abfc856a83bcdb8d5632397017f49d408850457f"
+      },
+      "final_message": "03e120f5e06bccdc77c4b65c256f3a5e6d06af19",
+      "deleted": [],
+      "skipped": []
+    }
+  }
+}

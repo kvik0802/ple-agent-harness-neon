@@ -67,6 +67,36 @@ MAX_TOOLS = 128
 KEEP_RECENT_RESULTS = 12
 FINISH_MARGIN_SEC = 180
 RETRY_WAITS = (5, 15, 30, 60, 120)
+# Fresh-context review of the worker's deliverables: rounds of gaps the worker
+# gets to fix, the fewest seconds that must remain to start one, and the most
+# verifier model calls per round. Set VERIFY_ROUNDS=0 to disable.
+VERIFY_ROUNDS = int(os.environ.get("VERIFY_ROUNDS", "2"))
+VERIFY_MIN_SEC = int(os.environ.get("VERIFY_MIN_SEC", "300"))
+VERIFY_MAX_STEPS = int(os.environ.get("VERIFY_MAX_STEPS", "20"))
+# Nudges sent when the worker answers without running any tool after the
+# reviewer reported gaps: a text reply changes nothing on disk, and only the
+# files are graded.
+FIX_NUDGES = int(os.environ.get("FIX_NUDGES", "2"))
+FIX_PROMPT = (
+    "You replied with text only, but no tool has run, so nothing on disk"
+    " changed and the gaps are still there. Only the files in the container"
+    " are graded. Open the relevant files, do the work with your tools now,"
+    " write the corrected deliverables, and only then answer with your"
+    " summary."
+)
+# Rejections of a premature "done" answer that arrives before any tool has
+# created, changed, or computed anything: the task grades the container's
+# files (and TASK.md prose), not the chat reply, so stopping after merely
+# reading one file scores zero. Set to 0 to accept the first text answer.
+PREMATURE_NUDGES = int(os.environ.get("PREMATURE_NUDGES", "5"))
+PREMATURE_PROMPT = (
+    "Do not stop yet: you have not created, edited, or run anything, so the"
+    " deliverables the task grades do not exist yet and your reply alone will"
+    " score zero. Read the whole task and its input files first; then do the"
+    " work step by step with your tools (write the required files, compute and"
+    " check them), and only after every deliverable is written and verified"
+    " answer with your short summary."
+)
 # How endpoints word an error saying the conversation no longer fits (xAI's:
 # "maximum prompt length is N but the request contains M tokens"). OpenAI's
 # error for too many tools ("'tools': array too long") does not match.
@@ -133,32 +163,43 @@ SYSTEM = """You are an expert engineer working on a task in a Linux container. Y
 starts in {workdir}), read_file, write_file and edit_file. The container has no internet access.{mcp}
 
 How to work:
-- Read the whole task, then look at the files you were given before choosing an approach.
-- Work in small, verified steps. Compute numbers with code rather than by hand, and check units.
-- When the task says how the result is checked (a time limit, a format, a test), check it that way yourself.
-- Write each deliverable exactly where, under the name and in the format the task asks for. Write it early, then \
-improve it.
-- Produce office and binary formats (docx, xlsx, pdf, ...) with code, such as python3 and the libraries in the \
-container, so they are real files of that format.
-- Before you finish, open every deliverable again and check that it is complete and readable.
+- Read the whole task first, and list every deliverable it names: exact path, format, required contents, and how the result is checked.
+- Look at the given files and the task's own tools before choosing an approach. When the task says records live in project apps (documents, spreadsheets, email, CAD), query those apps with their tools rather than assuming nothing exists.
+- Work in small, verified steps. Compute numbers with code rather than by hand, and check units. Where the task names a standard, code, or schedule, cite and apply its actual values.
+- Write a complete first version of each deliverable early, exactly where and in the format the task asks for, then improve it in place. The last version on disk is what is graded.
+- Produce office and binary formats (docx, xlsx, pdf, ...) with code, such as python3 and the libraries in the container, so they are real files of that format.
+- Before you finish, open every deliverable again with code and check it against the task: path, format, every required section or field, and the key numbers recomputed. Fix anything missing or inconsistent.
 - You have about {minutes} minutes in total; the time left is shown after the results of your tools.
 
-When the work is done, answer without calling a tool: a short summary of what you delivered (the path of each file) \
-and the key results. That answer is graded together with your files."""
+When the work is done, answer without calling a tool: a short summary of what you delivered (the path of each file) and the key results. That answer is graded together with your files. A text reply before the deliverable files exist and are verified scores zero, so never answer early after only reading inputs."""
 
 MCP_DIRECT = """
 
-The task also offers its own tools (the functions named <server>__<tool>)."""
+The task also offers its own tools (the functions named <server>__<tool>). Use them for records kept in the task's \
+project applications."""
 
 MCP_CATALOG = """
 
 The task also offers its own tools, listed below by server. Call mcp_find to see a tool's parameters, then mcp_call \
-to run it.
+to run it. Use them for records kept in the task's project applications.
 {catalog}"""
 
 SUMMARY_PROMPT = """The conversation is getting long, so the earlier turns will be removed. Write notes that let you \
 continue without them: what the task requires, what you found in the files, every file you created or changed (with \
 its path and state), the numbers and decisions so far, and what remains to do. Be specific."""
+
+VERIFIER = """You are an independent engineering reviewer checking a colleague's finished work before it is graded. \
+The task, the engineer's plan notes and the engineer's summary are below. Your tools work in the task's Linux \
+container (bash starts in {workdir}); they are for inspection only: never create, modify or delete files, and never \
+change task applications. Open every deliverable the task names and verify it against the task itself: the exact \
+path, the file format (open it with code, do not trust its extension), every required part or field, and the key \
+numbers, recomputed where possible. Check that tables, schedules and memos are internally consistent and that \
+nothing the task asked for is missing. If everything holds, reply with the single word PASS and nothing else. \
+Otherwise reply with a concise numbered list of specific, actionable gaps (what is wrong or missing and where), \
+ordered by impact. Flag only real gaps that affect the grade, and keep the list short enough to fix in the time \
+left."""
+
+VERIFIER_TOOL_NAMES = ("bash", "read_file")  # read-only inspection tools
 
 
 def tool(
@@ -870,6 +911,9 @@ class Agent:
     # whether calls go to the Responses API rather than Chat Completions
     self.responses = MODEL.lower().startswith(RESPONSES_MODELS)
     self.finish_margin = FINISH_MARGIN_SEC
+    # Set once a tool has done more than read: written a file, run code, or
+    # changed a task application. A text answer before this is premature.
+    self.touched = False
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -899,6 +943,8 @@ class Agent:
     ]
     # head: the text of an answer cut off at the output limit
     nudges, head = 0, ""
+    premature = verify_rounds = fix_nudges = 0
+    awaiting_fix = False
     while True:
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
@@ -936,7 +982,57 @@ class Agent:
           })
           continue
         if visible(reply.text) or nudges >= 2:
-          return text or self.session.final_message
+          left = self.session.time_left()
+          room = left is None or left > self.finish_margin + 60
+          if awaiting_fix and fix_nudges < FIX_NUDGES and room:
+            # The reviewer reported gaps and the worker answered without
+            # running a single tool: nothing changed on disk. Bounce it.
+            fix_nudges += 1
+            self.messages.append({"role": "user", "content": FIX_PROMPT})
+            await self.session.log(
+                f"fix nudge #{fix_nudges}: no tool ran after the reviewer's"
+                " gaps"
+            )
+            continue
+          if not self.touched and premature < PREMATURE_NUDGES and room:
+            # The model stopped before doing any work: reading a file is not
+            # completing the task. Send the premature answer back with a nudge.
+            premature += 1
+            self.messages.append(
+                {"role": "user", "content": PREMATURE_PROMPT}
+            )
+            await self.session.log(
+                f"premature finish #{premature} after read-only tools;"
+                " asking the model to continue"
+            )
+            continue
+          answer = text or self.session.final_message
+          left = self.session.time_left()
+          if (
+              self.touched
+              and verify_rounds < VERIFY_ROUNDS
+              and (left is None or left > VERIFY_MIN_SEC)
+          ):
+            verify_rounds += 1
+            verdict = await self.verify_work(answer)
+            await self.session.log(
+                f"verifier round {verify_rounds}: {verdict[:400]}"
+            )
+            if verdict and not verdict.lstrip().upper().startswith("PASS"):
+              awaiting_fix = True
+              fix_nudges = 0
+              self.messages.append({
+                  "role": "user",
+                  "content": (
+                      "An independent reviewer inspected your deliverables"
+                      " against the task and reported these gaps:\n\n"
+                      + verdict[:6000]
+                      + "\n\nFix every real gap, check the files again, and"
+                      " then answer with your updated summary."
+                  ),
+              })
+              continue
+          return answer
         nudges += 1  # only consecutive empty turns end the run
         self.messages.append({
             "role": "user",
@@ -947,12 +1043,20 @@ class Agent:
         })
         continue
       nudges, head = 0, ""
+      if awaiting_fix:
+        # The worker acted on the reviewer's gaps; the next text answer can
+        # be checked again (and re-verified).
+        awaiting_fix = False
       for call, args in zip(reply.calls.values(), arguments):
         result = (
             await self.run_tool(call["name"], args)
             if isinstance(args, dict)
             else args
         )
+        if call["name"] != "read_file":
+          # Anything beyond reading (writing, editing, bash, an MCP tool)
+          # counts as work toward the deliverables.
+          self.touched = True
         if reply.finish == "length" and isinstance(args, str):
           result += (
               f" Your reply hit the {self.max_output}-token output limit; write"
@@ -966,6 +1070,84 @@ class Agent:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
       if self.prompt_tokens > self.compact_at():
         await self.compact()
+
+  async def verify_work(self, summary: str) -> str:
+    """Reviews the finished deliverables in a fresh, read-only conversation.
+
+    The verifier sees only the task, the worker's summary and read-only tools
+    (`bash`, `read_file`), so it checks the files on disk rather than trusting
+    the worker's claims. On any failure it returns "PASS" (never blocks the
+    worker from finishing).
+
+    Args:
+      summary: The worker's final summary message.
+
+    Returns:
+      "PASS", or the verifier's numbered list of gaps.
+    """
+    saved_messages = self.messages
+    saved_tools = self.tools
+    saved_tokens = self.prompt_tokens
+    saved_final = self.session.final_message
+    self.messages = [
+        {
+            "role": "system",
+            "content": VERIFIER.format(workdir=self.session.workdir),
+        },
+        {
+            "role": "user",
+            "content": (
+                "TASK INSTRUCTION:\n"
+                + self.session.instruction
+                + "\n\nENGINEER'S SUMMARY:\n"
+                + summary
+            ),
+        },
+    ]
+    self.tools = [
+        t for t in self.tools
+        if t["function"]["name"] in VERIFIER_TOOL_NAMES
+    ]
+    try:
+      for _ in range(VERIFY_MAX_STEPS):
+        left = self.session.time_left()
+        if left is not None and left < VERIFY_MIN_SEC:
+          return "PASS"
+        reserve = (
+            self.finish_margin
+            if left is None
+            else min(self.finish_margin, max(left - VERIFY_MIN_SEC, 1))
+        )
+        reply = await self.complete(tool_choice="auto", reserve=reserve)
+        if reply.text or reply.calls:
+          self.messages.append(reply.message())
+        if not reply.calls:
+          return visible(reply.text) or "PASS"
+        for call in reply.calls.values():
+          args = parse_arguments(call)
+          if call["name"] in ("bash", "read_file") and isinstance(args, dict):
+            result = await self.run_tool(call["name"], args)
+          else:
+            result = (
+                "not available to the verifier: inspect the files with bash"
+                " and read_file only"
+            )
+          self.messages.append({
+              "role": "tool",
+              "tool_call_id": call["id"],
+              "content": result,
+          })
+      return "PASS"
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+      await self.session.log(
+          f"verifier unavailable: {type(exc).__name__}: {str(exc)[:200]}"
+      )
+      return "PASS"
+    finally:
+      self.messages = saved_messages
+      self.tools = saved_tools
+      self.prompt_tokens = saved_tokens
+      self.session.final_message = saved_final
 
   async def finish(self, why: str) -> str:
     """Prompts the model for a final summary without tools when time is up.

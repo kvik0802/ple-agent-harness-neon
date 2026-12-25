@@ -23,4 +23,4 @@ serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
   COMPACT_AT_TOKENS: "90000"
   MAX_OUTPUT_TOKENS: "16000"
-  REASONING_EFFORT: "low"
+  REASONING_EFFORT: "medium"

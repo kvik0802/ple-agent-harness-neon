@@ -97,6 +97,28 @@ PREMATURE_PROMPT = (
     " check them), and only after every deliverable is written and verified"
     " answer with your short summary."
 )
+# "Touched" means a deliverable was actually created/changed, not merely read:
+# bash/python exploration (cat, ls, pdftotext, python-docx reads) does NOT
+# count. A command counts only when it writes (redirection, cp/mv/mkdir/tee,
+# file-writing python APIs) or a write_file/edit_file tool runs.
+WRITE_HINT = re.compile(
+    r"(>>?|\btee\b|\bcp\s|\bmv\s|\bmkdir\b|write_text|\.write\(|"
+    r"open\([^)]*['\"][wa]['\"]|to_csv|to_excel|to_json|to_parquet|"
+    r"shutil\.(copy|move)|\bsed\s+-i\b|\bperl\s+-i\b|\btouch\s)",
+)
+# Exploration budget: after this many tool steps with nothing written, inject
+# a write-now reminder (repeated every WRITE_NUDGE_EVERY steps). Exploration
+# without a deliverable burned a full 6h trial in local runs (593 requests,
+# score 0) because every bash read counted as "work".
+WRITE_BY_STEPS = int(os.environ.get("WRITE_BY_STEPS", "30"))
+WRITE_NUDGE_EVERY = int(os.environ.get("WRITE_NUDGE_EVERY", "15"))
+WRITE_NOW_PROMPT = (
+    "Stop exploring and write now: you have made many tool calls but have not"
+    " created or changed any deliverable file yet, and only files on disk are"
+    " graded. Write a complete first version of every deliverable the task"
+    " names (exact paths from the task), even if numbers/details still need"
+    " refining, then keep improving those files in place."
+)
 # How endpoints word an error saying the conversation no longer fits (xAI's:
 # "maximum prompt length is N but the request contains M tokens"). OpenAI's
 # error for too many tools ("'tools': array too long") does not match.
@@ -200,7 +222,7 @@ container (bash starts in {workdir}); they are for inspection only: never create
 change task applications. Open every deliverable the task names and verify it against the task itself: the exact \
 path, the file format (open it with code, do not trust its extension), every required part or field, and the key \
 numbers, recomputed where possible. Check that tables, schedules and memos are internally consistent and that \
-nothing the task asked for is missing. If everything holds, reply with the single word PASS and nothing else. \
+nothing the task asked for is missing. A deliverable that does not exist, is an unchanged starter/stub file, or contains none of the task-specific content the task asks for is a gap — never PASS in that case, and say which file is missing or stub-like. If everything holds, reply with the single word PASS and nothing else. \
 Otherwise reply with a concise numbered list of specific, actionable gaps (what is wrong or missing and where), \
 ordered by impact. Flag only real gaps that affect the grade, and keep the list short enough to fix in the time \
 left."""
@@ -960,6 +982,8 @@ class Agent:
     nudges, head = 0, ""
     premature = verify_rounds = fix_nudges = 0
     awaiting_fix = False
+    tool_steps = 0
+    last_write_nudge_step = -WRITE_NUDGE_EVERY
     while True:
       left = self.session.time_left()
       if left is not None and left < self.finish_margin:
@@ -1068,9 +1092,16 @@ class Agent:
             if isinstance(args, dict)
             else args
         )
-        if call["name"] != "read_file":
-          # Anything beyond reading (writing, editing, bash, an MCP tool)
-          # counts as work toward the deliverables.
+        if call["name"] in ("write_file", "edit_file"):
+          self.touched = True
+        elif call["name"] in ("bash", "python") and isinstance(args, dict):
+          blob = " ".join(
+              str(args.get(k) or "") for k in ("command", "code", "input")
+          )
+          if WRITE_HINT.search(blob):
+            self.touched = True
+        elif call["name"] not in ("read_file", "bash", "python", "mcp_find"):
+          # MCP tools other than discovery generally change task state.
           self.touched = True
         if reply.finish == "length" and isinstance(args, str):
           result += (
@@ -1083,6 +1114,17 @@ class Agent:
       left = self.session.time_left()
       if left is not None:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
+      tool_steps += 1
+      if (
+          not self.touched
+          and tool_steps >= WRITE_BY_STEPS
+          and tool_steps - last_write_nudge_step >= WRITE_NUDGE_EVERY
+      ):
+        last_write_nudge_step = tool_steps
+        self.messages.append({"role": "user", "content": WRITE_NOW_PROMPT})
+        await self.session.log(
+            f"write-now nudge at step {tool_steps}: no deliverable written yet"
+        )
       if self.prompt_tokens > self.compact_at():
         await self.compact()
 

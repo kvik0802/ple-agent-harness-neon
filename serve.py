@@ -171,6 +171,12 @@ How to work:
 - Before you finish, open every deliverable again with code and check it against the task: path, format, every required section or field, and the key numbers recomputed. Fix anything missing or inconsistent.
 - You have about {minutes} minutes in total; the time left is shown after the results of your tools.
 
+Task-type playbook:
+- Memo/report tasks (docx/pdf/memo): give every question the task asks its own headed section, in the task's order. State the governing criterion, the adopted values, and every computed comparison explicitly with numbers; show the arithmetic (value, formula, result) so a rubric judge can tick each item. Adopt figures from the authoritative source the task names and say why; dispose of superseded figures explicitly rather than silently ignoring them.
+- Script-output tasks (solution.py or similar): write the script early, run it yourself exactly as the grader will, fix every error and assertion, and re-run until it completes cleanly. Recompute its key outputs independently (different code path) before finishing.
+- Model/BIM/CAD tasks (IFC, drawings): build the deliverable from a generator script you write and keep, so fixes regenerate the whole file consistently. Start from any provided example/template file's conventions (units, contexts, property sets) and mirror them exactly; then parse your output back with code and check every required entity exists.
+- Estimate/cost tasks: reconcile line by line against the source sheets; keep amounts the task says stand, change only what the evidence shows, flag the rest, and show the subtotal arithmetic.
+
 When the work is done, answer without calling a tool: a short summary of what you delivered (the path of each file) and the key results. That answer is graded together with your files. A text reply before the deliverable files exist and are verified scores zero, so never answer early after only reading inputs."""
 
 MCP_DIRECT = """

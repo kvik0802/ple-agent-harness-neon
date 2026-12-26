@@ -112,6 +112,10 @@ WRITE_HINT = re.compile(
 # score 0) because every bash read counted as "work".
 WRITE_BY_STEPS = int(os.environ.get("WRITE_BY_STEPS", "20"))
 WRITE_NUDGE_EVERY = int(os.environ.get("WRITE_NUDGE_EVERY", "15"))
+MCP_WRITE_HINT = re.compile(
+    r"write|create|update|delete|remove|save|upload|move|rename|edit|post|put|insert|set_|send",
+    re.I,
+)
 WRITE_NOW_PROMPT = (
     "Stop exploring and write now: you have made many tool calls but have not"
     " created or changed any deliverable file yet, and only files on disk are"
@@ -1107,8 +1111,10 @@ class Agent:
           if WRITE_HINT.search(blob):
             self.touched = True
         elif call["name"] not in ("read_file", "bash", "python", "mcp_find"):
-          # MCP tools other than discovery generally change task state.
-          self.touched = True
+          # MCP tools count as touching only when they write/change state:
+          # MCP reads/searches are exploration, exactly like read_file.
+          if MCP_WRITE_HINT.search(call["name"]):
+            self.touched = True
         if reply.finish == "length" and isinstance(args, str):
           result += (
               f" Your reply hit the {self.max_output}-token output limit; write"

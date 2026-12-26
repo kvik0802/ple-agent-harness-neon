@@ -1099,8 +1099,11 @@ class Agent:
               str(args.get(k) or "") for k in ("command", "code", "input")
           )
           # Stderr redirects (2>/dev/null, 2>&1) are not writes; strip them
-          # first or every exploration command counts as touching.
+          # first or every exploration command counts as touching. Scratch
+          # writes under /tmp (helper scripts, dumps) also do not count:
+          # only deliverable-area writes touch.
           blob = re.sub(r"(?:2>|&>)\s*(?:/dev/null|&1|\S+)", " ", blob)
+          blob = re.sub(r"/tmp/\S+", " ", blob)
           if WRITE_HINT.search(blob):
             self.touched = True
         elif call["name"] not in ("read_file", "bash", "python", "mcp_find"):

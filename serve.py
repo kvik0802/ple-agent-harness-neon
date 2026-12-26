@@ -110,7 +110,7 @@ WRITE_HINT = re.compile(
 # a write-now reminder (repeated every WRITE_NUDGE_EVERY steps). Exploration
 # without a deliverable burned a full 6h trial in local runs (593 requests,
 # score 0) because every bash read counted as "work".
-WRITE_BY_STEPS = int(os.environ.get("WRITE_BY_STEPS", "30"))
+WRITE_BY_STEPS = int(os.environ.get("WRITE_BY_STEPS", "20"))
 WRITE_NUDGE_EVERY = int(os.environ.get("WRITE_NUDGE_EVERY", "15"))
 WRITE_NOW_PROMPT = (
     "Stop exploring and write now: you have made many tool calls but have not"
@@ -222,7 +222,7 @@ container (bash starts in {workdir}); they are for inspection only: never create
 change task applications. Open every deliverable the task names and verify it against the task itself: the exact \
 path, the file format (open it with code, do not trust its extension), every required part or field, and the key \
 numbers, recomputed where possible. Check that tables, schedules and memos are internally consistent and that \
-nothing the task asked for is missing. A deliverable that does not exist, is an unchanged starter/stub file, or contains none of the task-specific content the task asks for is a gap — never PASS in that case, and say which file is missing or stub-like. If everything holds, reply with the single word PASS and nothing else. \
+nothing the task asked for is missing. A deliverable that does not exist, is an unchanged starter/stub file, or contains none of the task-specific content the task asks for is a gap — never PASS in that case, and say which file is missing or stub-like. Before PASSing, confirm with `ls -l` (or stat) that each named deliverable exists and has non-trivial size and task-specific content. If everything holds, reply with the single word PASS and nothing else. \
 Otherwise reply with a concise numbered list of specific, actionable gaps (what is wrong or missing and where), \
 ordered by impact. Flag only real gaps that affect the grade, and keep the list short enough to fix in the time \
 left."""

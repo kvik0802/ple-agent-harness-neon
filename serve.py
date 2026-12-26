@@ -1098,6 +1098,9 @@ class Agent:
           blob = " ".join(
               str(args.get(k) or "") for k in ("command", "code", "input")
           )
+          # Stderr redirects (2>/dev/null, 2>&1) are not writes; strip them
+          # first or every exploration command counts as touching.
+          blob = re.sub(r"(?:2>|&>)\s*(?:/dev/null|&1|\S+)", " ", blob)
           if WRITE_HINT.search(blob):
             self.touched = True
         elif call["name"] not in ("read_file", "bash", "python", "mcp_find"):
